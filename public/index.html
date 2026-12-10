@@ -1,0 +1,102 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MediAlert</title><link rel="manifest" href="manifest.json"><link rel="icon" href="logo.png"><link rel="apple-touch-icon" href="logo.png"><meta name="theme-color" content="#06285f">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#06285f;--blue:#0b4db3;--red:#c4101c;--gold:#c9a24b}
+body{margin:0;min-height:100vh;font:17px Poppins,sans-serif;color:var(--navy);background:linear-gradient(160deg,#fff,#e4efff) fixed;text-align:center}
+#app{max-width:430px;margin:auto;padding:16px 16px 100px}
+h1,h2{font-family:"Playfair Display",serif;margin:12px 0}h1{font-size:28px}h2{font-size:21px}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:14px;margin:6px 0;border-radius:16px;border:1px solid var(--gold)}
+button{background:linear-gradient(135deg,var(--blue),var(--navy));color:#fff;font-weight:600;box-shadow:0 6px 16px #06285f33}
+button.light{background:#fff;color:var(--navy)}button.on{border:3px solid var(--gold)}
+.card{background:#fff;border:1px solid #c9a24b66;border-radius:22px;padding:14px;margin:12px 0;box-shadow:0 10px 30px #06285f1a}
+.logo{width:190px}.tabs{display:flex;gap:8px}img,video{max-width:100%;border-radius:16px}
+.alarm{position:fixed;inset:0;background:url(family.jpg) 70% center/cover #8b0008;color:#fff}
+.alarm main{box-sizing:border-box;height:100%;display:flex;flex-direction:column;padding:0 16px 85px;background:linear-gradient(#a8000d 0,#a8000ddd 22%,#a8000d00 36%,#a8000d00 66%,#70000a 86%);text-shadow:0 1px 4px #000}
+.alarm h1{color:#ffe27a}.alarm p{margin:3px}.alarm button{background:#fff;color:var(--red);margin-top:auto;text-shadow:none}
+#cam{position:fixed;inset:0;background:#000;z-index:5;padding:12px 12px 90px;overflow:auto}[hidden]{display:none!important}
+#wide{display:none}@media(min-width:700px){#app,#cam{display:none!important}#wide{display:block;padding:40px}}
+</style></head><body><div id="wide"><img class="logo" src="logo.png"><h2>Please open MediAlert on your mobile phone.</h2></div><main id="app"></main>
+<div id="cam" hidden><video id="v" playsinline autoplay muted></video><button id="snap">📸 Take photo</button><button id="back">Back</button></div>
+<script>
+const $=id=>document.getElementById(id), app=$("app");
+let S=JSON.parse(localStorage.getItem("s")||"null"), data=null, audio, gain, soft=false, ringing=false, started=false, shown="";
+const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
+async function api(action,extra={}){
+  const r=await fetch("/api",{method:"POST",body:JSON.stringify({...S,action,...extra})});
+  const d=await r.json();
+  if(r.status===401&&action!=="login"){localStorage.clear();S=null;stopRing();login();}
+  if(!r.ok)throw Error(d.error);return d;
+}
+function login(){
+  let role="me";
+  app.innerHTML=`<img class="logo" src="logo.png"><h2>Login to continue</h2><div class="tabs"><button class="light on" data-r="me">👤 Me<br><small>Father</small></button><button class="light" data-r="rudra">👤 Rudra<br><small>Family Admin</small></button></div><div class="card"><input id="em" type="email" placeholder="Gmail"><input id="pw" type="password" placeholder="Secret password"><button id="go">Login</button></div><p>Stay Healthy. Stay Happy. ❤️</p>`;
+  app.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;app.querySelectorAll("[data-r]").forEach(x=>x.classList.toggle("on",x===b))});
+  $("go").onclick=async()=>{try{S={role};const d=await api("login",{email:$("em").value,password:$("pw").value});S={role,token:d.token};localStorage.setItem("s",JSON.stringify(S));shown="";load()}catch(e){S=null;alert(e.message)}};
+}
+// camera only: there is no file or gallery button anywhere
+async function camera(facing,done){
+  let st;try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}})}catch{return alert("Please allow Camera for this website")}
+  $("cam").hidden=false;$("v").srcObject=st;
+  const close=()=>{st.getTracks().forEach(t=>t.stop());$("cam").hidden=true};
+  $("back").onclick=close;
+  $("snap").onclick=()=>{const v=$("v");if(!v.videoWidth)return;const c=document.createElement("canvas");c.width=480;c.height=480*v.videoHeight/v.videoWidth;c.getContext("2d").drawImage(v,0,0,c.width,c.height);close();done(c.toDataURL("image/jpeg",.7))};
+}
+function startSound(){
+  audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();
+  navigator.wakeLock?.request("screen").catch(()=>{});
+}
+function beat(){
+  if(!ringing)return;
+  navigator.vibrate?.([800,200,800]);
+  if(!audio)return;
+  const t=audio.currentTime;
+  [0,.5,1].forEach(d=>[950,1400].forEach(f=>{const o=audio.createOscillator(),g=audio.createGain();o.type="square";o.frequency.value=f;g.gain.value=soft?.04:.5;o.connect(g).connect(audio.destination);o.start(t+d);o.stop(t+d+.35)}));
+}
+setInterval(beat,2000);
+function stopRing(){ringing=false;soft=false;navigator.vibrate?.(0)}
+let tab="home", hold=false;
+const nm=t=>esc(data.names[t]||"Medicine");
+function confirmed(){
+  stopRing();hold=true;
+  app.innerHTML=`<div class="card"><h1 style="color:#12853b">✅ Medicine Confirmed!</h1><p>Great job! Keep taking care of your health.</p><p>${new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</p><button id="ok">OK</button></div>`;
+  $("ok").onclick=()=>{hold=false;shown="";load()};
+}
+function render(){
+  const d=data, admin=S.role==="rudra";
+  if(!admin&&!d.profile){
+    app.innerHTML=`<img class="logo" src="logo.png"><h1>Your details</h1><input id="name" placeholder="Your name"><button id="ph">📷 Take my photo</button>`;
+    $("ph").onclick=()=>{const name=$("name").value.trim();if(!name)return alert("Write your name first");camera("user",photo=>api("profile",{name,photo}).then(load).catch(e=>alert(e.message)))};return;
+  }
+  if(!admin&&!started){
+    app.innerHTML=`<img class="logo" src="logo.png"><div class="card"><img src="${d.profile.photo}" width="130"><h1>Namaste, ${esc(d.profile.name)} Ji</h1><button id="start">🔔 Turn alarm ON</button><p>Keep this page open and the phone charging.</p></div>`;
+    $("start").onclick=()=>{started=true;startSound();shown="";load()};return;
+  }
+  if(!admin&&d.due.length){
+    app.innerHTML=`<div class="alarm"><main><h1>🔔 It’s time for your medicine!</h1><p>Your family is waiting for you ❤️</p><p><b>${d.due.map(t=>nm(t)+" • "+t).join("<br>")}</b></p><button id="take">📷 OPEN CAMERA</button><p>Reminder continues until your photo is saved</p></main></div>`;
+    app.firstChild.onclick=()=>{soft=true;startSound()};
+    $("take").onclick=()=>{soft=true;startSound();camera("environment",photo=>api("taken",{photo}).then(confirmed).catch(e=>alert(e.message)))};return;
+  }
+  let body;
+  if(tab==="history") body=d.logs.map(l=>`<div class="card"><b>${l.day}</b><p>Due ${l.time} • Taken ${l.at}</p><img src="${l.photo}"></div>`).join("")||`<div class="card">No photos yet</div>`;
+  else{
+    body=`<div class="card"><h2>Today’s Status</h2>${d.times.map(t=>`<p>💊 <b>${nm(t)}</b> ${t}<br>${d.logs.some(l=>l.time===t&&l.day===new Date(Date.now()+19800000).toISOString().slice(0,10))?"✅ Completed":d.due.includes(t)?"🔴 Not taken yet":"🕒 Upcoming"}</p>`).join("")||"No times set yet"}</div>`;
+    body+=admin?`<div class="card"><h2>Add medicine</h2><input id="mn" placeholder="Medicine name"><input id="t" type="time"><button id="add">Add</button>${d.times.map(t=>`<button class="light" data-t="${t}">Remove ${nm(t)} ${t}</button>`).join("")}</div>`:`<div class="card">Your family is always with you ❤️<img src="family.jpg"></div>`;
+  }
+  app.innerHTML=`<img src="logo.png" width="90"><h1>${admin?"Welcome, Rudra 👋":"Namaste, "+esc(d.profile.name)+" Ji"}</h1>${admin&&d.profile?`<p><img src="${d.profile.photo}" width="70"><br>${esc(d.profile.name)}</p>`:""}<div class="tabs"><button data-tab="home" class="${tab==="home"?"on":"light"}">Home</button><button data-tab="history" class="${tab==="history"?"on":"light"}">History</button></div>${body}<button class="light" id="out">Logout</button>`;
+  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+  const save=(times,names)=>api("times",{times,names}).then(()=>{shown="";load()}).catch(e=>alert(e.message));
+  if($("add"))$("add").onclick=()=>{const t=$("t").value;if(t)save([...d.times,t],{...d.names,[t]:$("mn").value})};
+  app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>save(d.times.filter(x=>x!==b.dataset.t),d.names));
+  $("out").onclick=()=>{localStorage.clear();location.reload()};
+}
+async function load(){
+  if(hold||!S?.token||!$("cam").hidden)return;
+  try{data=await api("state")}catch{return}
+  const me=S.role==="me";
+  if(me&&started&&data.due.length){if(!ringing){ringing=true;soft=false;beat()}}else stopRing();
+  const key=JSON.stringify([data.names,data.times,data.due,data.logs.length,!!data.profile,started]);
+  if(key!==shown){shown=key;render()}
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(ringing){soft=true;startSound()}load()}});
+app.innerHTML=`<img class="logo" src="logo.png"><h2>Because your health matters to us ❤️</h2>`;setTimeout(()=>S?load():login(),1500);setInterval(load,15000);
+</script></body></html>
