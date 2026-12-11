@@ -19,7 +19,7 @@ button.light{background:#fff;color:var(--navy)}button.on{border:3px solid var(--
 <div id="cam" hidden><video id="v" playsinline autoplay muted></video><button id="snap">📸 Take photo</button><button id="back">Back</button></div>
 <script>
 const $=id=>document.getElementById(id), app=$("app");
-let S=JSON.parse(localStorage.getItem("s")||"null"), data=null, audio, gain, soft=false, ringing=false, started=false, shown="";
+let S=JSON.parse(localStorage.getItem("s")||"null"), data=null, audio, gain, soft=false, ringing=false, started=!!window.Android, shown="";
 const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
 async function api(action,extra={}){
   const r=await fetch("/api",{method:"POST",body:JSON.stringify({...S,action,...extra})});
@@ -46,7 +46,7 @@ function startSound(){
   navigator.wakeLock?.request("screen").catch(()=>{});
 }
 function beat(){
-  if(!ringing)return;
+  if(!ringing||window.Android)return;
   navigator.vibrate?.([800,200,800]);
   if(!audio)return;
   const t=audio.currentTime;
@@ -57,7 +57,7 @@ function stopRing(){ringing=false;soft=false;navigator.vibrate?.(0)}
 let tab="home", hold=false;
 const nm=t=>esc(data.names[t]||"Medicine");
 function confirmed(){
-  stopRing();hold=true;
+  stopRing();window.Android&&Android.stop();hold=true;
   app.innerHTML=`<div class="card"><h1 style="color:#12853b">✅ Medicine Confirmed!</h1><p>Great job! Keep taking care of your health.</p><p>${new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</p><button id="ok">OK</button></div>`;
   $("ok").onclick=()=>{hold=false;shown="";load()};
 }
@@ -87,12 +87,13 @@ function render(){
   const save=(times,names)=>api("times",{times,names}).then(()=>{shown="";load()}).catch(e=>alert(e.message));
   if($("add"))$("add").onclick=()=>{const t=$("t").value;if(t)save([...d.times,t],{...d.names,[t]:$("mn").value})};
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>save(d.times.filter(x=>x!==b.dataset.t),d.names));
-  $("out").onclick=()=>{localStorage.clear();location.reload()};
+  $("out").onclick=()=>{localStorage.clear();window.Android&&(Android.login(""),Android.stop());location.reload()};
 }
 async function load(){
   if(hold||!S?.token||!$("cam").hidden)return;
   try{data=await api("state")}catch{return}
   const me=S.role==="me";
+  if(window.Android){Android.login(me?S.token:"");if(me&&!data.due.length&&Android.age()>120000)Android.stop();}
   if(me&&started&&data.due.length){if(!ringing){ringing=true;soft=false;beat()}}else stopRing();
   const key=JSON.stringify([data.names,data.times,data.due,data.logs.length,!!data.profile,started]);
   if(key!==shown){shown=key;render()}
