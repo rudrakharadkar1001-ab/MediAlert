@@ -14,16 +14,18 @@ button.light{background:#fff;color:var(--navy)}button.on{border:3px solid var(--
 .alarm main{box-sizing:border-box;height:100%;display:flex;flex-direction:column;padding:0 16px 85px;background:linear-gradient(#a8000d 0,#a8000ddd 22%,#a8000d00 36%,#a8000d00 66%,#70000a 86%);text-shadow:0 1px 4px #000}
 .alarm h1{color:#ffe27a}.alarm p{margin:3px}.alarm button{background:#fff;color:var(--red);margin-top:auto;text-shadow:none}
 #cam{position:fixed;inset:0;background:#000;z-index:5;padding:12px 12px 90px;overflow:auto}[hidden]{display:none!important}
+#scan{position:fixed;inset:0;z-index:9;background:#06285f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center}.sp{width:70px;height:70px;border:8px solid #ffffff55;border-top-color:#ffe27a;border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
 #wide{display:none}@media(min-width:700px){#app,#cam{display:none!important}#wide{display:block;padding:40px}}
 </style></head><body><div id="wide"><img class="logo" src="logo.png"><h2>Please open MediAlert on your mobile phone.</h2></div><main id="app"></main>
+<div id="scan" hidden><div class="sp"></div><h1 style="color:#ffe27a">SCANNING THE TABLET…</h1><p>Please wait 5–10 seconds</p></div>
 <div id="cam" hidden><video id="v" playsinline autoplay muted></video><button id="snap">📸 Take photo</button><button id="back">Back</button></div>
 <script>
 const $=id=>document.getElementById(id), app=$("app");
 let S=JSON.parse(localStorage.getItem("s")||"null"), data=null, audio, gain, soft=false, ringing=false, started=!!window.Android, shown="";
 const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
 async function api(action,extra={}){
-  const r=await fetch("/api",{method:"POST",body:JSON.stringify({...S,action,...extra})});
-  const d=await r.json();
+  const r=await fetch("/api",{method:"POST",body:JSON.stringify({...S,action,...extra}),signal:AbortSignal.timeout(action==="taken"?45000:20000)}).catch(()=>null);if(!r)throw Error("Network is slow. Please try again");
+  const d=await r.json().catch(()=>({error:"Server is slow. Please try again"}));
   if(r.status===401&&action!=="login"){localStorage.clear();S=null;stopRing();login();}
   if(!r.ok)throw Error(d.error);return d;
 }
@@ -39,7 +41,7 @@ async function camera(facing,done){
   $("cam").hidden=false;$("v").srcObject=st;
   const close=()=>{st.getTracks().forEach(t=>t.stop());$("cam").hidden=true};
   $("back").onclick=close;
-  $("snap").onclick=()=>{const v=$("v");if(!v.videoWidth)return;const c=document.createElement("canvas");c.width=480;c.height=480*v.videoHeight/v.videoWidth;c.getContext("2d").drawImage(v,0,0,c.width,c.height);close();done(c.toDataURL("image/jpeg",.7))};
+  $("snap").onclick=()=>{const v=$("v");if(!v.videoWidth)return;const c=document.createElement("canvas");c.width=420;c.height=420*v.videoHeight/v.videoWidth;c.getContext("2d").drawImage(v,0,0,c.width,c.height);close();done(c.toDataURL("image/jpeg",.65))};
 }
 function startSound(){
   audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();
@@ -54,14 +56,14 @@ function beat(){
 }
 setInterval(beat,2000);
 function stopRing(){ringing=false;soft=false;navigator.vibrate?.(0)}
-let tab="home", hold=false;
+let tab="home", hold=false, busy=false, histLoading=false;
 const nm=t=>esc(data.names[t]||"Medicine");
 function confirmed(){
   stopRing();window.Android&&Android.stop();hold=true;
   app.innerHTML=`<div class="card"><h1 style="color:#12853b">✅ Medicine Confirmed!</h1><p>Great job! Keep taking care of your health.</p><p>${new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</p><button id="ok">OK</button></div>`;
   $("ok").onclick=()=>{hold=false;shown="";load()};
 }
-function snap(){soft=true;startSound();camera("environment",photo=>api("taken",{photo}).then(r=>r.rejected?alert("❌ Rejected: "+r.reason+"\nHold the same tablet clearly in your open hand and try again."):confirmed()).catch(e=>alert(e.message)))}
+function snap(){soft=true;startSound();camera("environment",photo=>{$("scan").hidden=false;api("taken",{photo}).then(r=>{$("scan").hidden=true;r.rejected?alert("❌ Rejected: "+r.reason+"\nHold the same tablet clearly in your open hand and try again."):confirmed()}).catch(e=>{$("scan").hidden=true;alert(e.message)})})}
 function render(){
   const d=data, admin=S.role==="rudra";
   if(!admin&&!d.profile){
@@ -78,24 +80,24 @@ function render(){
     $("take").onclick=snap;return;
   }
   let body;
-  if(tab==="history") body=d.logs.map(l=>`<div class="card"><b>${l.day}</b><p>${nm(l.time)} • ${l.time} • at ${l.at}</p><p><b style="color:${l.status==="approved"?"#12853b":l.status==="skipped"?"#777":"#c4101c"}">${l.status==="approved"?"✅ Approved":l.status==="skipped"?"⏹ Stopped by Admin":"❌ Rejected"}</b> ${esc(l.note||"")}</p>${l.photo?`<img src="${l.photo}">`:""}${admin?`<button class="light" data-del="${l.key}">🗑 Delete</button>`:""}</div>`).join("")||`<div class="card">No photos yet</div>`;
+  if(tab==="history") body=histLoading?`<div class="card">Loading photos…</div>`:d.logs.map(l=>`<div class="card"><b>${l.day}</b><p>${nm(l.time)} • ${l.time} • at ${l.at}</p><p><b style="color:${l.status==="approved"?"#12853b":l.status==="skipped"?"#777":"#c4101c"}">${l.status==="approved"?"✅ Approved":l.status==="skipped"?"⏹ Stopped by Admin":"❌ Rejected"}</b> ${esc(l.note||"")}</p>${l.photo?`<img src="${l.photo}">`:""}${admin?`<button class="light" data-del="${l.key}">🗑 Delete</button>`:""}</div>`).join("")||`<div class="card">No photos yet</div>`;
   else{
     body=`<div class="card"><h2>Today’s Status</h2>${d.times.map(t=>`<p>💊 <b>${nm(t)}</b> ${t}<br>${d.done.includes(t)?"✅ Completed":d.due.includes(t)?"🔴 Not taken yet":"🕒 Upcoming"}</p>`).join("")||"No times set yet"}</div>`;
     body+=admin?`${d.due.length?`<button id="stop">🔕 Stop siren on Father’s phone</button>`:""}<div class="card"><h2>Add medicine</h2><input id="mn" placeholder="Medicine name"><input id="t" type="time"><button id="add">Add</button>${d.times.map(t=>`<button class="light" data-t="${t}">Remove ${nm(t)} ${t}</button>`).join("")}</div>`:`<button id="early">📷 I took my medicine — send photo</button><div class="card">Your family is always with you ❤️<img src="family.jpg"></div>`;
   }
   app.innerHTML=`<img src="logo.png" width="90"><h1>${admin?"Welcome, Admin 👋":"Namaste, "+esc(d.profile.name)+" Ji"}</h1>${admin&&d.profile?`<p><img src="${d.profile.photo}" width="70"><br>${esc(d.profile.name)}</p>`:""}<div class="tabs"><button data-tab="home" class="${tab==="home"?"on":"light"}">Home</button><button data-tab="history" class="${tab==="history"?"on":"light"}">History</button></div>${body}<button class="light" id="out">Logout</button>`;
-  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;shown="";load()});
+  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;if(tab==="history"){histLoading=true;shown="";render();load(true)}else render()});
   const save=(times,names)=>api("times",{times,names}).then(()=>{shown="";load()}).catch(e=>alert(e.message));
   if($("early"))$("early").onclick=snap;
   if($("stop"))$("stop").onclick=()=>confirm("Stop the siren on Father’s phone?")&&api("stop").then(()=>{shown="";load()});
-  app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>confirm("Delete this photo?")&&api("delete",{key:b.dataset.del}).then(()=>{shown="";load()}));
+  app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!confirm("Delete this photo?"))return;busy=true;data.logs=data.logs.filter(l=>l.key!==b.dataset.del);shown="";render();api("delete",{key:b.dataset.del}).catch(e=>alert(e.message)).finally(()=>{busy=false;load(true)})});
   if($("add"))$("add").onclick=()=>{const t=$("t").value;if(t)save([...d.times,t],{...d.names,[t]:$("mn").value})};
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>save(d.times.filter(x=>x!==b.dataset.t),d.names));
   $("out").onclick=()=>{localStorage.clear();window.Android&&(Android.login("",""),Android.stop());location.reload()};
 }
-async function load(){
-  if(hold||!S?.token||!$("cam").hidden)return;
-  try{data=await api("state",{photos:tab==="history"})}catch{return}
+async function load(force){
+  if(hold||busy||!S?.token||!$("cam").hidden)return;
+  try{const d2=await api("state",{photos:tab==="history"&&(force===true||!data)});if(tab==="history"&&force!==true&&data)d2.logs=data.logs;data=d2;if(force===true){histLoading=false;shown=""}}catch{return}
   const me=S.role==="me";
   if(window.Android&&window._l!==S.token){window._l=S.token;Android.login(S.token,S.role)}
   if(me&&started&&data.due.length){if(!ringing){ringing=true;soft=false;beat()}}else stopRing();

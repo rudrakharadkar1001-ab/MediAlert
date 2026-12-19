@@ -3,11 +3,11 @@ const PASS = { me: "Sachin@123", rudra: "okay@123" };
 export const config = { path: "/api" };
 const out = (d, s = 200) => Response.json(d, { status: s, headers: { "cache-control": "no-store" } });
 const okPhoto = p => typeof p === "string" && p.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p);
-const REFS = ["hand-blue", "hand-white", "table-blue", "table-white", "side"];
+const REFS = ["hand-blue", "hand-white", "table-white", "side"];
 let refCache;
-const INTRO = "REFERENCE photos (5) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain.";
-const TASK = "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve only if a real tablet is clearly visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour (blue scored face or white plain face). Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}";
-async function verify(photo, origin) {
+const INTRO = "REFERENCE photos (4) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain.";
+const TASK = "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve if a real tablet is reasonably visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour. The white face looks white, pale grey or pale blue, plain and flat with a thin raised rim, and counts as a match. Slightly blurry photos are fine if the tablet is still recognisable. Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}";
+async function verify1(photo, origin) {
   const gk = process.env.GEMINI_API_KEY_9112 || process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
   if (!gk && !ak) return { ok: false, err: true, reason: "Photo check is not set up yet" };
   try {
@@ -15,8 +15,8 @@ async function verify(photo, origin) {
     const all = [...refCache, photo.split(",")[1]];
     let text;
     if (gk) { // free Google Gemini
-      const parts = [{ text: INTRO }, ...refCache.map(d => ({ inline_data: { mime_type: "image/jpeg", data: d } })), { text: TASK }, { inline_data: { mime_type: "image/jpeg", data: all[5] } }];
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-3.8-flash"}:generateContent`, { method: "POST",
+      const parts = [{ text: INTRO }, ...refCache.map(d => ({ inline_data: { mime_type: "image/jpeg", data: d } })), { text: TASK }, { inline_data: { mime_type: "image/jpeg", data: all.at(-1) } }];
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-3.8-flash"}:generateContent`, { method: "POST", signal: AbortSignal.timeout(12000),
         headers: { "x-goog-api-key": gk, "content-type": "application/json" },
         body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: "application/json" } }) });
       text = (await r.json()).candidates[0].content.parts[0].text;
@@ -24,13 +24,14 @@ async function verify(photo, origin) {
       const img = d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } });
       const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
         headers: { "x-api-key": ak, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: process.env.MODEL || "claude-sonnet-5-5", max_tokens: 200, messages: [{ role: "user", content: [{ type: "text", text: INTRO }, ...refCache.map(img), { type: "text", text: TASK }, img(all[5])] }] }) });
+        body: JSON.stringify({ model: process.env.MODEL || "claude-sonnet-5-5", max_tokens: 200, messages: [{ role: "user", content: [{ type: "text", text: INTRO }, ...refCache.map(img), { type: "text", text: TASK }, img(all.at(-1))] }] }) });
       text = (await r.json()).content[0].text;
     }
     const j = JSON.parse(text.match(/\{[\s\S]*\}/)[0]);
     return { ok: j.in_hand === true && j.matches === true, reason: String(j.reason || "").slice(0, 120) };
   } catch (e) { return { ok: false, err: true, reason: "Could not check the photo. Try again" }; }
 }
+async function verify(photo, origin) { let v = await verify1(photo, origin); if (v.err && !v.reason.includes("not set up")) v = await verify1(photo, origin); return v; }
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 
 export default async (req) => {
@@ -47,15 +48,15 @@ export default async (req) => {
     if (!u) { u = { email, token: crypto.randomUUID() }; await db.setJSON("user-" + b.role, u); }
     return out({ token: u.token });
   }
-  const u = await get("user-" + b.role);
+  const [u, tm, st0, nm0] = await Promise.all([get("user-" + b.role), get("times"), get("starts"), get("names")]);
   if (!u || u.token !== b.token) return out({ error: "Login again" }, 401);
   const admin = b.role === "rudra";
   const now = new Date(Date.now() + 19800000).toISOString();
   const day = now.slice(0, 10), hm = now.slice(11, 16);
   const tomorrow = new Date(Date.now() + 19800000 + 86400000).toISOString().slice(0, 10);
-  const times = (await get("times")) || [], starts = (await get("starts")) || {}, names = (await get("names")) || {};
+  const times = tm || [], starts = st0 || {}, names = nm0 || {};
   const live = t => (starts[t] || "") <= day;
-  const dueList = async () => { const l = []; for (const t of times) if (t <= hm && live(t) && !(await get(`log/${day}_${t}`))) l.push(t); return l; };
+  const dueList = async () => { const ex = await Promise.all(times.map(t => get(`log/${day}_${t}`))); return times.filter((t, i) => t <= hm && live(t) && !ex[i]); };
   const addEvent = async (type, time) => { const ev = (await get("events")) || []; ev.push({ id: Date.now(), type, time, name: names[time] || "Medicine" }); await db.setJSON("events", ev.slice(-30)); };
 
   if (b.action === "times" && admin) {
@@ -87,10 +88,10 @@ export default async (req) => {
     for (const t of target) await rec(t, "approved", `log/${day}_${t}`);
     await addEvent("taken", target[0]); return out({ ok: true });
   }
-  const due = await dueList();
+  const ex = await Promise.all(times.map(t => get(`log/${day}_${t}`))); const due = times.filter((t, i) => t <= hm && live(t) && !ex[i]);
   for (const t of due) if (mins(hm) >= mins(t) + 5 && !(await get(`missed/${day}_${t}`))) { await db.setJSON(`missed/${day}_${t}`, 1); await addEvent("missed", t); }
-  const done = []; for (const t of times) if (await get(`log/${day}_${t}`)) done.push(t);
+  const done = times.filter((t, i) => ex[i]);
   let logs = [];
-  if (b.photos) { const keys = (await db.list({ prefix: "log/" })).blobs.map(x => x.key).sort().reverse().slice(0, 12); logs = await Promise.all(keys.map(get)); }
+  if (b.photos) { const keys = (await db.list({ prefix: "log/" })).blobs.map(x => x.key).sort().reverse().slice(0, 8); logs = await Promise.all(keys.map(get)); }
   return out({ names, times, due, done, day, logs, profile: b.light ? null : await get("profile"), events: admin ? (await get("events")) || [] : [] });
 };
