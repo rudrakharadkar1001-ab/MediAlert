@@ -3,6 +3,26 @@ const PASS = { me: "Sachin@123", rudra: "okay@123" };
 export const config = { path: "/api" };
 const out = (d, s = 200) => Response.json(d, { status: s, headers: { "cache-control": "no-store" } });
 const okPhoto = p => typeof p === "string" && p.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p);
+const REFS = ["hand-blue", "hand-white", "table-blue", "table-white", "side"];
+let refCache;
+async function verify(photo, origin) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return { ok: false, err: true, reason: "Photo check is not set up yet" };
+  try {
+    refCache ||= await Promise.all(REFS.map(async n => Buffer.from(await (await fetch(`${origin}/ref/${n}.jpg`)).arrayBuffer()).toString("base64")));
+    const img = d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } });
+    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: process.env.MODEL || "claude-sonnet-5-5", max_tokens: 200, messages: [{ role: "user", content: [
+        { type: "text", text: "REFERENCE photos (5) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain." },
+        ...refCache.map(img),
+        { type: "text", text: "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve only if a real tablet is clearly visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour (blue scored face or white plain face). Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}" },
+        img(photo.split(",")[1]) ] }] }) });
+    const j = JSON.parse((await r.json()).content[0].text.match(/\{[\s\S]*\}/)[0]);
+    return { ok: j.in_hand === true && j.matches === true, reason: String(j.reason || "").slice(0, 120) };
+  } catch (e) { return { ok: false, err: true, reason: "Could not check the photo. Try again" }; }
+}
+const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 
 export default async (req) => {
   if (req.method !== "POST") return out({ error: "Not allowed" }, 405);
@@ -20,30 +40,48 @@ export default async (req) => {
   }
   const u = await get("user-" + b.role);
   if (!u || u.token !== b.token) return out({ error: "Login again" }, 401);
-  // India time, taken from the server so the phone clock cannot cheat
+  const admin = b.role === "rudra";
   const now = new Date(Date.now() + 19800000).toISOString();
   const day = now.slice(0, 10), hm = now.slice(11, 16);
-  const times = (await get("times")) || [];
-  const dueList = async () => {
-    const list = [];
-    for (const t of times) if (t <= hm && !(await get(`log/${day}_${t}`))) list.push(t);
-    return list;
-  };
-  if (b.action === "times" && b.role === "rudra") {
+  const tomorrow = new Date(Date.now() + 19800000 + 86400000).toISOString().slice(0, 10);
+  const times = (await get("times")) || [], starts = (await get("starts")) || {}, names = (await get("names")) || {};
+  const live = t => (starts[t] || "") <= day;
+  const dueList = async () => { const l = []; for (const t of times) if (t <= hm && live(t) && !(await get(`log/${day}_${t}`))) l.push(t); return l; };
+  const addEvent = async (type, time) => { const ev = (await get("events")) || []; ev.push({ id: Date.now(), type, time, name: names[time] || "Medicine" }); await db.setJSON("events", ev.slice(-30)); };
+
+  if (b.action === "times" && admin) {
     const t = [...new Set(b.times)].filter(x => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)).sort();
-    await db.setJSON("times", t); await db.setJSON("names", Object.fromEntries(t.map(x => [x, String(b.names?.[x] || "").slice(0, 30)]))); return out({ ok: true });
+    const st = {}; for (const x of t) st[x] = starts[x] || (x <= hm ? tomorrow : day); // a time already passed today starts tomorrow
+    await db.setJSON("times", t); await db.setJSON("starts", st);
+    await db.setJSON("names", Object.fromEntries(t.map(x => [x, String(b.names?.[x] || "").slice(0, 30)]))); return out({ ok: true });
   }
-  if (b.action === "profile" && b.role === "me") {
+  if (b.action === "profile" && !admin) {
     if (!b.name || !okPhoto(b.photo)) return out({ error: "Name and photo needed" }, 400);
     await db.setJSON("profile", { name: String(b.name).slice(0, 40), photo: b.photo }); return out({ ok: true });
   }
-  if (b.action === "taken" && b.role === "me") {
-    if (!okPhoto(b.photo)) return out({ error: "Photo not received. Try again" }, 400);
-    const due = await dueList();
-    if (!due.length) return out({ error: "No medicine is due now" }, 400);
-    for (const t of due) await db.setJSON(`log/${day}_${t}`, { day, time: t, at: hm, photo: b.photo });
+  if (b.action === "stop" && admin) {
+    for (const t of await dueList()) await db.setJSON(`log/${day}_${t}`, { key: `log/${day}_${t}`, day, time: t, at: hm, status: "skipped", note: "" });
     return out({ ok: true });
   }
-  const keys = (await db.list({ prefix: "log/" })).blobs.map(x => x.key).sort().reverse().slice(0, 10);
-  return out({ names: (await get("names")) || {}, times, due: await dueList(), profile: await get("profile"), logs: await Promise.all(keys.map(get)) });
+  if (b.action === "delete" && admin && String(b.key).startsWith("log/")) { await db.delete(b.key); return out({ ok: true }); }
+  if (b.action === "taken" && !admin) {
+    if (!okPhoto(b.photo)) return out({ error: "Photo not received. Try again" }, 400);
+    let target = await dueList();
+    if (!target.length) { // early photo, up to 3 hours before
+      for (const t of times) if (t > hm && mins(t) - mins(hm) <= 180 && live(t) && !(await get(`log/${day}_${t}`))) { target = [t]; break; }
+      if (!target.length) return out({ error: "No medicine is due in the next 3 hours" }, 400);
+    }
+    const v = await verify(b.photo, new URL(req.url).origin);
+    if (v.err) return out({ error: v.reason }, 503);
+    const rec = (t, status, key) => db.setJSON(key, { key, day, time: t, at: hm, photo: b.photo, status, note: v.reason });
+    if (!v.ok) { await rec(target[0], "rejected", `log/${day}_${target[0]}_r${Date.now()}`); return out({ rejected: true, reason: v.reason }); }
+    for (const t of target) await rec(t, "approved", `log/${day}_${t}`);
+    await addEvent("taken", target[0]); return out({ ok: true });
+  }
+  const due = await dueList();
+  for (const t of due) if (mins(hm) >= mins(t) + 5 && !(await get(`missed/${day}_${t}`))) { await db.setJSON(`missed/${day}_${t}`, 1); await addEvent("missed", t); }
+  const done = []; for (const t of times) if (await get(`log/${day}_${t}`)) done.push(t);
+  let logs = [];
+  if (b.photos) { const keys = (await db.list({ prefix: "log/" })).blobs.map(x => x.key).sort().reverse().slice(0, 12); logs = await Promise.all(keys.map(get)); }
+  return out({ names, times, due, done, day, logs, profile: b.light ? null : await get("profile"), events: admin ? (await get("events")) || [] : [] });
 };

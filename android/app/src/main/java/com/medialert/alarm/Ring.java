@@ -1,7 +1,7 @@
 package com.medialert.alarm;
 import android.app.*; import android.content.*; import android.media.*; import android.os.*;
 public class Ring extends Service {
-  static long since = 0;
+  static long since = 0; volatile boolean alive;
   MediaPlayer player; PowerManager.WakeLock lock;
   public IBinder onBind(Intent i) { return null; }
   public int onStartCommand(Intent i, int flags, int id) {
@@ -26,9 +26,17 @@ public class Ring extends Service {
       player.setLooping(true); player.prepare(); player.start();
     } catch (Exception e) {}
     getSystemService(Vibrator.class).vibrate(VibrationEffect.createWaveform(new long[]{0, 900, 500}, 0), attr);
+    alive = true;
+    new Thread(() -> { // stop when Admin stops the siren or the dose is done
+      while (alive) {
+        try { Thread.sleep(10000); } catch (Exception e) {}
+        try { if (System.currentTimeMillis() - since > 45000 && Alarms.call(this).getJSONArray("due").length() == 0) { stopSelf(); return; } } catch (Exception e) {}
+      }
+    }).start();
     return START_STICKY;
   }
   public void onDestroy() {
+    alive = false;
     since = 0;
     if (player != null) player.release();
     if (lock != null && lock.isHeld()) lock.release();

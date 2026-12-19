@@ -29,7 +29,7 @@ async function api(action,extra={}){
 }
 function login(){
   let role="me";
-  app.innerHTML=`<img class="logo" src="logo.png"><h2>Login to continue</h2><div class="tabs"><button class="light on" data-r="me">👤 Me<br><small>Father</small></button><button class="light" data-r="rudra">👤 Rudra<br><small>Family Admin</small></button></div><div class="card"><input id="em" type="email" placeholder="Gmail"><input id="pw" type="password" placeholder="Secret password"><button id="go">Login</button></div><p>Stay Healthy. Stay Happy. ❤️</p>`;
+  app.innerHTML=`<img class="logo" src="logo.png"><h2>Login to continue</h2><div class="tabs"><button class="light on" data-r="me">👤 Me<br><small>Father</small></button><button class="light" data-r="rudra">👤 Admin<br><small>Family</small></button></div><div class="card"><input id="em" type="email" placeholder="Gmail"><input id="pw" type="password" placeholder="Secret password"><button id="go">Login</button></div><p>Stay Healthy. Stay Happy. ❤️</p>`;
   app.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;app.querySelectorAll("[data-r]").forEach(x=>x.classList.toggle("on",x===b))});
   $("go").onclick=async()=>{try{S={role};const d=await api("login",{email:$("em").value,password:$("pw").value});S={role,token:d.token};localStorage.setItem("s",JSON.stringify(S));shown="";load()}catch(e){S=null;alert(e.message)}};
 }
@@ -61,6 +61,7 @@ function confirmed(){
   app.innerHTML=`<div class="card"><h1 style="color:#12853b">✅ Medicine Confirmed!</h1><p>Great job! Keep taking care of your health.</p><p>${new Date().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</p><button id="ok">OK</button></div>`;
   $("ok").onclick=()=>{hold=false;shown="";load()};
 }
+function snap(){soft=true;startSound();camera("environment",photo=>api("taken",{photo}).then(r=>r.rejected?alert("❌ Rejected: "+r.reason+"\nHold the same tablet clearly in your open hand and try again."):confirmed()).catch(e=>alert(e.message)))}
 function render(){
   const d=data, admin=S.role==="rudra";
   if(!admin&&!d.profile){
@@ -74,28 +75,31 @@ function render(){
   if(!admin&&d.due.length){
     app.innerHTML=`<div class="alarm"><main><h1>🔔 It’s time for your medicine!</h1><p>Your family is waiting for you ❤️</p><p><b>${d.due.map(t=>nm(t)+" • "+t).join("<br>")}</b></p><button id="take">📷 OPEN CAMERA</button><p>Reminder continues until your photo is saved</p></main></div>`;
     app.firstChild.onclick=()=>{soft=true;startSound()};
-    $("take").onclick=()=>{soft=true;startSound();camera("environment",photo=>api("taken",{photo}).then(confirmed).catch(e=>alert(e.message)))};return;
+    $("take").onclick=snap;return;
   }
   let body;
-  if(tab==="history") body=d.logs.map(l=>`<div class="card"><b>${l.day}</b><p>Due ${l.time} • Taken ${l.at}</p><img src="${l.photo}"></div>`).join("")||`<div class="card">No photos yet</div>`;
+  if(tab==="history") body=d.logs.map(l=>`<div class="card"><b>${l.day}</b><p>${nm(l.time)} • ${l.time} • at ${l.at}</p><p><b style="color:${l.status==="approved"?"#12853b":l.status==="skipped"?"#777":"#c4101c"}">${l.status==="approved"?"✅ Approved":l.status==="skipped"?"⏹ Stopped by Admin":"❌ Rejected"}</b> ${esc(l.note||"")}</p>${l.photo?`<img src="${l.photo}">`:""}${admin?`<button class="light" data-del="${l.key}">🗑 Delete</button>`:""}</div>`).join("")||`<div class="card">No photos yet</div>`;
   else{
-    body=`<div class="card"><h2>Today’s Status</h2>${d.times.map(t=>`<p>💊 <b>${nm(t)}</b> ${t}<br>${d.logs.some(l=>l.time===t&&l.day===new Date(Date.now()+19800000).toISOString().slice(0,10))?"✅ Completed":d.due.includes(t)?"🔴 Not taken yet":"🕒 Upcoming"}</p>`).join("")||"No times set yet"}</div>`;
-    body+=admin?`<div class="card"><h2>Add medicine</h2><input id="mn" placeholder="Medicine name"><input id="t" type="time"><button id="add">Add</button>${d.times.map(t=>`<button class="light" data-t="${t}">Remove ${nm(t)} ${t}</button>`).join("")}</div>`:`<div class="card">Your family is always with you ❤️<img src="family.jpg"></div>`;
+    body=`<div class="card"><h2>Today’s Status</h2>${d.times.map(t=>`<p>💊 <b>${nm(t)}</b> ${t}<br>${d.done.includes(t)?"✅ Completed":d.due.includes(t)?"🔴 Not taken yet":"🕒 Upcoming"}</p>`).join("")||"No times set yet"}</div>`;
+    body+=admin?`${d.due.length?`<button id="stop">🔕 Stop siren on Father’s phone</button>`:""}<div class="card"><h2>Add medicine</h2><input id="mn" placeholder="Medicine name"><input id="t" type="time"><button id="add">Add</button>${d.times.map(t=>`<button class="light" data-t="${t}">Remove ${nm(t)} ${t}</button>`).join("")}</div>`:`<button id="early">📷 I took my medicine — send photo</button><div class="card">Your family is always with you ❤️<img src="family.jpg"></div>`;
   }
-  app.innerHTML=`<img src="logo.png" width="90"><h1>${admin?"Welcome, Rudra 👋":"Namaste, "+esc(d.profile.name)+" Ji"}</h1>${admin&&d.profile?`<p><img src="${d.profile.photo}" width="70"><br>${esc(d.profile.name)}</p>`:""}<div class="tabs"><button data-tab="home" class="${tab==="home"?"on":"light"}">Home</button><button data-tab="history" class="${tab==="history"?"on":"light"}">History</button></div>${body}<button class="light" id="out">Logout</button>`;
-  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+  app.innerHTML=`<img src="logo.png" width="90"><h1>${admin?"Welcome, Admin 👋":"Namaste, "+esc(d.profile.name)+" Ji"}</h1>${admin&&d.profile?`<p><img src="${d.profile.photo}" width="70"><br>${esc(d.profile.name)}</p>`:""}<div class="tabs"><button data-tab="home" class="${tab==="home"?"on":"light"}">Home</button><button data-tab="history" class="${tab==="history"?"on":"light"}">History</button></div>${body}<button class="light" id="out">Logout</button>`;
+  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;shown="";load()});
   const save=(times,names)=>api("times",{times,names}).then(()=>{shown="";load()}).catch(e=>alert(e.message));
+  if($("early"))$("early").onclick=snap;
+  if($("stop"))$("stop").onclick=()=>confirm("Stop the siren on Father’s phone?")&&api("stop").then(()=>{shown="";load()});
+  app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>confirm("Delete this photo?")&&api("delete",{key:b.dataset.del}).then(()=>{shown="";load()}));
   if($("add"))$("add").onclick=()=>{const t=$("t").value;if(t)save([...d.times,t],{...d.names,[t]:$("mn").value})};
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>save(d.times.filter(x=>x!==b.dataset.t),d.names));
-  $("out").onclick=()=>{localStorage.clear();window.Android&&(Android.login(""),Android.stop());location.reload()};
+  $("out").onclick=()=>{localStorage.clear();window.Android&&(Android.login("",""),Android.stop());location.reload()};
 }
 async function load(){
   if(hold||!S?.token||!$("cam").hidden)return;
-  try{data=await api("state")}catch{return}
+  try{data=await api("state",{photos:tab==="history"})}catch{return}
   const me=S.role==="me";
-  if(window.Android){Android.login(me?S.token:"");if(me&&!data.due.length&&Android.age()>120000)Android.stop();}
+  if(window.Android&&window._l!==S.token){window._l=S.token;Android.login(S.token,S.role)}
   if(me&&started&&data.due.length){if(!ringing){ringing=true;soft=false;beat()}}else stopRing();
-  const key=JSON.stringify([data.names,data.times,data.due,data.logs.length,!!data.profile,started]);
+  const key=JSON.stringify([data.names,data.times,data.due,data.logs.map(l=>l.key),!!data.profile,started]);
   if(key!==shown){shown=key;render()}
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(ringing){soft=true;startSound()}load()}});

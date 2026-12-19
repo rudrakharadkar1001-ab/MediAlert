@@ -15,9 +15,10 @@ public class MainActivity extends Activity {
       public void onPermissionRequest(PermissionRequest r) { r.grant(r.getResources()); }
     });
     web.addJavascriptInterface(new Object() {
-      @JavascriptInterface public void login(String token) {
-        Alarms.prefs(MainActivity.this).edit().putString("token", token).apply();
-        Alarms.sync(MainActivity.this, null);
+      @JavascriptInterface public void login(String token, String role) {
+        Alarms.prefs(MainActivity.this).edit().putString("token", token).putString("role", role).apply();
+        if (token.isEmpty()) { stopService(new Intent(MainActivity.this, Ring.class)); stopService(new Intent(MainActivity.this, Watch.class)); Alarms.schedule(MainActivity.this); }
+        else { startForegroundService(new Intent(MainActivity.this, Watch.class)); Alarms.sync(MainActivity.this, null); }
       }
       @JavascriptInterface public void stop() { stopService(new Intent(MainActivity.this, Ring.class)); }
       @JavascriptInterface public double age() { return Ring.since == 0 ? 0 : System.currentTimeMillis() - Ring.since; }
