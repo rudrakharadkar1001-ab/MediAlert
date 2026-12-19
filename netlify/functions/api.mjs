@@ -5,20 +5,29 @@ const out = (d, s = 200) => Response.json(d, { status: s, headers: { "cache-cont
 const okPhoto = p => typeof p === "string" && p.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p);
 const REFS = ["hand-blue", "hand-white", "table-blue", "table-white", "side"];
 let refCache;
+const INTRO = "REFERENCE photos (5) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain.";
+const TASK = "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve only if a real tablet is clearly visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour (blue scored face or white plain face). Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}";
 async function verify(photo, origin) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return { ok: false, err: true, reason: "Photo check is not set up yet" };
+  const gk = process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
+  if (!gk && !ak) return { ok: false, err: true, reason: "Photo check is not set up yet" };
   try {
     refCache ||= await Promise.all(REFS.map(async n => Buffer.from(await (await fetch(`${origin}/ref/${n}.jpg`)).arrayBuffer()).toString("base64")));
-    const img = d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } });
-    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: process.env.MODEL || "claude-sonnet-5-5", max_tokens: 200, messages: [{ role: "user", content: [
-        { type: "text", text: "REFERENCE photos (5) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain." },
-        ...refCache.map(img),
-        { type: "text", text: "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve only if a real tablet is clearly visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour (blue scored face or white plain face). Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}" },
-        img(photo.split(",")[1]) ] }] }) });
-    const j = JSON.parse((await r.json()).content[0].text.match(/\{[\s\S]*\}/)[0]);
+    const all = [...refCache, photo.split(",")[1]];
+    let text;
+    if (gk) { // free Google Gemini
+      const parts = [{ text: INTRO }, ...refCache.map(d => ({ inline_data: { mime_type: "image/jpeg", data: d } })), { text: TASK }, { inline_data: { mime_type: "image/jpeg", data: all[5] } }];
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-3.8-flash"}:generateContent`, { method: "POST",
+        headers: { "x-goog-api-key": gk, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: "application/json" } }) });
+      text = (await r.json()).candidates[0].content.parts[0].text;
+    } else {
+      const img = d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } });
+      const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+        headers: { "x-api-key": ak, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: process.env.MODEL || "claude-sonnet-5-5", max_tokens: 200, messages: [{ role: "user", content: [{ type: "text", text: INTRO }, ...refCache.map(img), { type: "text", text: TASK }, img(all[5])] }] }) });
+      text = (await r.json()).content[0].text;
+    }
+    const j = JSON.parse(text.match(/\{[\s\S]*\}/)[0]);
     return { ok: j.in_hand === true && j.matches === true, reason: String(j.reason || "").slice(0, 120) };
   } catch (e) { return { ok: false, err: true, reason: "Could not check the photo. Try again" }; }
 }
