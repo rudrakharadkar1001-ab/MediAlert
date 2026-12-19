@@ -8,7 +8,7 @@ let refCache;
 const INTRO = "REFERENCE photos (5) of the correct medicine tablet. It is ONE small round flat tablet: one face is blue with a score line, the opposite face is white or pale blue and plain.";
 const TASK = "NEW photo from the patient follows. Ignore the background completely. Judge only tablet shape and colour. Approve only if a real tablet is clearly visible, held in a person's open hand or fingers (not lying on a table), and it matches the reference tablet in shape, size and colour (blue scored face or white plain face). Reject if there is no tablet, a different shape or colour, or it is unclear. Reply with JSON only: {\"in_hand\":true or false,\"matches\":true or false,\"reason\":\"short reason\"}";
 async function verify(photo, origin) {
-  const gk = process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
+  const gk = process.env.GEMINI_API_KEY_9112 || process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
   if (!gk && !ak) return { ok: false, err: true, reason: "Photo check is not set up yet" };
   try {
     refCache ||= await Promise.all(REFS.map(async n => Buffer.from(await (await fetch(`${origin}/ref/${n}.jpg`)).arrayBuffer()).toString("base64")));
