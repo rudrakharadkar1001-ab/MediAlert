@@ -90,7 +90,7 @@ function render(){
   const save=(times,names)=>api("times",{times,names}).then(()=>{shown="";load()}).catch(e=>alert(e.message));
   if($("early"))$("early").onclick=snap;
   if($("stop"))$("stop").onclick=()=>confirm("Stop the siren on Father’s phone?")&&api("stop").then(()=>{shown="";load()});
-  app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!confirm("Delete this photo?"))return;busy=true;data.logs=data.logs.filter(l=>l.key!==b.dataset.del);shown="";render();api("delete",{key:b.dataset.del}).catch(e=>alert(e.message)).finally(()=>{busy=false;load(true)})});
+  app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent="⚠️ Tap again to delete";return}busy=true;b.textContent="Deleting…";api("delete",{key:b.dataset.del}).then(()=>{data.logs=data.logs.filter(l=>l.key!==b.dataset.del);shown="";render()}).catch(e=>{alert("Could not delete: "+e.message);b.textContent="🗑 Delete";delete b.dataset.sure}).finally(()=>{busy=false})});
   if($("add"))$("add").onclick=()=>{const t=$("t").value;if(t)save([...d.times,t],{...d.names,[t]:$("mn").value})};
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>save(d.times.filter(x=>x!==b.dataset.t),d.names));
   $("out").onclick=()=>{localStorage.clear();window.Android&&(Android.login("",""),Android.stop());location.reload()};
