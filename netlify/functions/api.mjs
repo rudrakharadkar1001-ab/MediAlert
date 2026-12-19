@@ -24,14 +24,14 @@ async function verify1(photo, origin) {
         if (!j.candidates?.[0]?.content) throw new Error(j.error?.message || `no answer from ${m}`);
         return j.candidates[0].content.parts[0].text;
       };
-      try { text = await call(geminiModel || process.env.GEMINI_MODEL || "gemini-3.8-flash"); }
+      try { text = await call(geminiModel || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"); }
       catch (e1) { // that model may not be free for this key: ask Google which ones this key can use
         const lm = await (await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": gk }, signal: AbortSignal.timeout(8000) })).json();
         if (!lm.models) throw new Error(lm.error?.message || e1.message);
         const names = lm.models.filter(x => (x.supportedGenerationMethods || []).includes("generateContent")).map(x => x.name.replace("models/", "")).filter(n => /flash/.test(n) && !/image|tts|live|audio|embed|robot|computer|thinking/.test(n));
-        const pick = [...names.filter(n => !/lite/.test(n)).sort().reverse(), ...names.filter(n => /lite/.test(n)).sort().reverse()];
+        const pick = [...names.filter(n => /lite/.test(n)).sort().reverse(), ...names.filter(n => !/lite/.test(n)).sort().reverse()]; // lite models have the biggest free limits
         let last = e1;
-        for (const m of pick.slice(0, 2)) { try { text = await call(m); geminiModel = m; break; } catch (e) { last = e; } }
+        for (const m of pick.slice(0, 3)) { try { text = await call(m); geminiModel = m; break; } catch (e) { last = e; } }
         if (!text) throw last;
       }
     } else {
@@ -43,9 +43,12 @@ async function verify1(photo, origin) {
     }
     const j = JSON.parse(text.match(/\{[\s\S]*\}/)[0]);
     return { ok: j.in_hand === true && j.matches === true, reason: String(j.reason || "").slice(0, 120) };
-  } catch (e) { return { ok: false, err: true, reason: "Could not check the photo. Try again (" + String(e.message).slice(0, 140) + ")" }; }
+  } catch (e) {
+    if (/quota|exceed|exhaust|429/i.test(String(e.message))) return { ok: false, err: true, quota: true, reason: "The free photo-check limit is finished for now. Ask Admin to stop the siren, or try again later." };
+    return { ok: false, err: true, reason: "Could not check the photo. Try again (" + String(e.message).slice(0, 140) + ")" };
+  }
 }
-async function verify(photo, origin) { let v = await verify1(photo, origin); if (v.err && !v.reason.includes("not set up")) v = await verify1(photo, origin); return v; }
+async function verify(photo, origin) { let v = await verify1(photo, origin); if (v.err && !v.quota && !v.reason.includes("not set up")) v = await verify1(photo, origin); return v; }
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 
 export default async (req) => {
